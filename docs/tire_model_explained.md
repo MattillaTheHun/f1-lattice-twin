@@ -27,9 +27,10 @@ The goal is to keep only laps that reflect **normal racing on a dry tire**, so t
 
 1. **Drop laps that aren't racing:** lap 1 (standing start), laps into and out of the pits, laps under safety car / VSC / red flag (worked out from the race-control message times), the lap right after a neutralisation (cold tires, bunched-up field), and laps deleted by the stewards.
 2. **Dry tires only:** drop rain laps and intermediate/wet tires.
-3. **Outliers:** drop laps more than 7% slower than the median of that driver's stint. These catch traffic, mistakes and battles.
-4. **Short stints:** drop stints with fewer than 6 clean laps, since a trend can't be fit to 3 points.
-5. **Fuel correction:** a car starts with about 100 kg of fuel and gets roughly 0.06 s/lap faster as it burns off. Left alone, that masks tire wear. We add the gain back so every lap is compared "at full-fuel weight". This 0.06 is an assumption, so the results are re-run at 0.03 and 0.09 to show how sensitive they are to it.
+3. **Clean air only:** drop laps run less than 1.5 s behind another car. A car stuck in dirty air runs at the pace of the car ahead, so its lap time says little about its own tires. This removes about a quarter of laps (see section 4 for why it was added).
+4. **Outliers:** drop laps more than 7% slower than the median of that driver's stint. These catch mistakes and battles.
+5. **Short stints:** drop stints with fewer than 6 clean laps, since a trend can't be fit to 3 points.
+6. **Fuel + track correction:** cars get faster through a race as fuel burns off (they start much heavier) and as the track gains rubber. Left alone, that masks tire wear. The size of the effect is **estimated from each race itself** (section 5) and added back, so every lap is compared on equal terms. If the estimate is too uncertain (Melbourne), a 0.06 s/lap rule of thumb is used instead and flagged.
 
 ## 3. Which races and why
 
@@ -85,3 +86,69 @@ Each challenge below was tested against the data, not just argued. "Changed the 
 **What's fragile:**
 - Which compound to start on. This depends on fresh-tire pace, the weakest number in the model.
 - The one-stop vs two-stop call when it's close. Austin's best one-stop beats its best two-stop by only 3.5 s, and at the high end of its fuel range the call flips. Real teams split on it too: in the top 10, 7 drivers one-stopped and 3 two-stopped.
+
+## 5. The methods, in plain English
+
+No neural networks. With about 3,000 clean laps from roughly 200 tire stints, simple statistics are the right tools, and each one has to earn its place against a simpler baseline.
+
+| Step | Method (plain name) | What it does here |
+|---|---|---|
+| Wear rate | **Linear regression with one level per stint** (OLS with "fixed effects") | Fits *lap time = stint's own pace + wear rate × tire age*. Each stint gets its own starting level, so only the change *within* a stint teaches the model about wear, and a fast car is never compared with a slow one. One wear rate per compound per race. |
+| Uncertainty | **Bootstrap** | Draws the stints again at random, with replacement, 1,000 times and refits. The middle 95% of results is the range. Whole stints are resampled, not single laps, because laps on the same tire set aren't independent. |
+| Is it worth it? | **Held-out test** (leave one driver out) | Predicts each driver's laps using only the other drivers' data. Compares a straight-line wear model with "tires don't wear" and with a curved "tire cliff" model. Error is measured in seconds per lap. |
+| Fuel + track trend | **Linear regression with one level per driver** | Within a stint, tire age and race lap rise together, so they can't be separated there. A pit stop resets tire age but not the lap count, so comparing a driver's stints before and after a stop separates them. The range comes from resampling whole drivers 300 times. |
+| Pit loss | **Direct measurement** | For each green-flag stop: in-lap + out-lap − 2 × the driver's normal lap around then. The median is cross-checked against OpenF1's timed pit-lane durations. |
+| Pit window | **Simulation + exhaustive search** | Adds up race time for every legal one- and two-stop plan (two different compounds, no stint longer than tire ages actually seen in the data). The window is every pit lap within 1 s of the best plan. Re-run at both ends of the fuel-trend range. |
+
+## 6. Full results
+
+Wear rate in seconds lost per lap of tire age, with the 95% range. Produced by `python src/tire_model.py model`; stints = independent tire sets behind each estimate.
+
+| Race | Track temp | Soft | Medium | Hard |
+|---|---|---|---|---|
+| Austin | 36 °C | 0.065 (0.050–0.089), 20 stints | 0.082 (0.073–0.094), 9 | 0.067 (0.049–0.084), 17 |
+| Budapest | 50 °C | 0.055 (0.045–0.082), 12 | 0.056 (0.040–0.096), 17 | 0.089 (0.073–0.105), 27 |
+| Barcelona | 50 °C | 0.076 (0.057–0.271), 5 | 0.181 (0.154–0.210), 11 | 0.132 (0.115–0.152), 33 |
+| Melbourne | 36 °C | 0.095 (0.068–0.227), 6 | 0.040 (0.015–0.088), 7 | 0.069 (0.059–0.083), 18 |
+
+| Race | Held-out error: no wear → wear model | Fuel + track trend (s/lap) | Pit loss (lap times / pit lane) | Model's best plan | At low / high end of trend range |
+|---|---|---|---|---|---|
+| Austin | 0.483 → 0.331 s (−31%) | 0.065 (0.058–0.081) | 21.1 / 24.2 s | 1 stop, laps 24–31 | 1 stop laps 24–31 / 2 stops |
+| Budapest | 0.604 → 0.441 s (−27%) | 0.051 (0.045–0.057) | 22.0 / 22.0 s | 2 stops, laps 20–29 and 41–50 | 2 stops / 2 stops |
+| Barcelona | 0.788 → 0.455 s (−42%) | 0.057 (0.051–0.062) | 24.0 / 22.7 s | 2 stops, laps 22–29 and 48–53 | 2 stops / 2 stops (first stop laps 13–18) |
+| Melbourne | 0.626 → 0.437 s (−30%) | 0.060 (rule of thumb; data said 0.032, range 0.015–0.099) | 17.3 / 19.0 s (only 7 stops) | 2 stops | 1 stop / 2 stops |
+
+**Reading it honestly:**
+- Within a race, compounds often overlap. The one clean pairwise result is **Barcelona: mediums lost 0.18 s/lap vs. hards 0.13**, with ranges that don't overlap.
+- Comparisons *across* races are apples-to-oranges, because Pirelli brings different rubber blends to each race and calls them soft/medium/hard for that weekend.
+
+## 7. Limitations and next steps
+
+- **Wear "as driven":** drivers manage their tires, so this measures the wear they chose to accept, not the tire's limit.
+- **Clean-air optimum:** the simulator ignores traffic, undercuts and safety cars. It answers "what's best for the tires", not "what's best for the race result".
+- **Fresh-tire pace is unreliable,** so the compound *order* in a recommended plan is the weakest output.
+- **Next: a live-updating twin.** A Kalman filter that starts from these wear rates and updates them lap by lap during a stint, so the pit window moves as data arrives. That's what makes it a real digital twin rather than an after-the-race analysis.
+- **Later: tire temperature and Tg.** Modeling each compound's working window would need tire temperature data, which the public feeds don't include.
+
+## 8. Questions an interviewer might ask
+
+**"Why not machine learning / a neural network?"**
+About 200 independent tire stints is far too little for a neural network to beat a straight line, and the held-out test shows a straight line already captures the wear (a curved model was no better). I matched the tool to the data and the question.
+
+**"How do you know the model is any good?"**
+Two checks. On drivers it never saw, it cuts lap-time prediction error by 27–42% compared with assuming no wear. And on strategy, it called Budapest a two-stop race (9 of the top 10 stopped twice or more) and put Austin's stop at laps 24–31, where the winner and three others pitted.
+
+**"Where is it wrong?"**
+Barcelona: teams pitted about 10 laps earlier than the model says, probably for track position (the undercut), which a tire-only model doesn't see. Melbourne: 8 of the top 10 made their first stop under a safety car or VSC, which makes a stop cheap and can't be predicted.
+
+**"What was the hardest part?"**
+Two things. Traffic: cars stuck behind others made tires look like they got *faster* with age, which is impossible, so I filtered to clean-air laps the way teams do. And fuel: fuel burn hides tire wear one-for-one, and the data can't separate the two within a stint. I found that pit stops reset tire age but not the lap count, which let the data estimate the effect instead of me assuming it.
+
+**"How does this apply to a business?"**
+It's the age-replacement problem from predictive maintenance. A part wears at a measurable rate, replacing it costs downtime, and the optimum balances the two. Drill bits, pump seals and filters work the same way. The transferable lesson is to find which assumption drives the decision and go get data on it.
+
+**"Why 2026 data and these four races?"**
+2026 cars are built to new regulations, so this season is what's relevant. I scanned every race and picked the four that were dry, used all three tire compounds in many stints, had few safety cars and covered a range of track temperatures. The reasoning for each rejected race is in section 3.
+
+**"You switched data sources mid-project?"**
+F1 put its timing data behind a paid login in October 2026. I moved to OpenF1, a free republisher of the same data, and verified the switch by loading the same race from both sources: tire data matched on all 974 laps.
