@@ -38,3 +38,6 @@ Thumbs.db
 dist/
 build/
 *.egg-info/
+
+# Claude Code private notes
+CLAUDE.local.md
