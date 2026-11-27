@@ -89,7 +89,7 @@ Each challenge below was tested against the data, not just argued. "Changed the 
 
 ## 5. The methods, in plain English
 
-No neural networks. With about 3,000 clean laps from roughly 200 tire stints, simple statistics are the right tools, and each one has to earn its place against a simpler baseline.
+No neural networks. With about 2,800 clean laps from about 180 tire stints, simple statistics are the right tools, and each one has to earn its place against a simpler baseline.
 
 | Step | Method (plain name) | What it does here |
 |---|---|---|
@@ -133,7 +133,7 @@ Wear rate in seconds lost per lap of tire age, with the 95% range. Produced by `
 ## 8. Questions an interviewer might ask
 
 **"Why not machine learning / a neural network?"**
-About 200 independent tire stints is far too little for a neural network to beat a straight line, and the held-out test shows a straight line already captures the wear (a curved model was no better). I matched the tool to the data and the question.
+About 180 independent tire stints is far too little for a neural network to beat a straight line, and the held-out test shows a straight line already captures the wear (a curved model was no better). I matched the tool to the data and the question.
 
 **"How do you know the model is any good?"**
 Two checks. On drivers it never saw, it cuts lap-time prediction error by 27–42% compared with assuming no wear. And on strategy, it called Budapest a two-stop race (9 of the top 10 stopped twice or more) and put Austin's stop at laps 24–31, where the winner and three others pitted.
