@@ -56,6 +56,12 @@ A racing tire grips mostly through *hysteresis*. The tread rubber deforms over t
 
 Choosing a pit lap is the textbook **age-replacement problem** from reliability engineering. A part wears at a measurable rate, replacing it costs fixed downtime, and running it longer costs more every cycle. The best replacement point balances the two. Swap "tire" for a drill bit, a pump seal or a filter, "lap time" for throughput or energy use, and "pit loss" for maintenance downtime, and the model carries over. So does the lesson from this project: find the assumption that drives the decision, and replace it with data.
 
+## Recommended next steps
+
+**1. Next up: fuse a physics-based tire-energy signal into the live twin.** The live twin's main limitation is speed of learning. Lap times are noisy, so it takes about 20 laps to pin the wear rate down to ±0.03 s/lap, which is late for a decision that matters around lap 15. Lap time is a *lagging* signal: it shows wear after it has happened. The car's own telemetry (braking, cornering, throttle, already fused in stages 1–3) shows how hard each tire is being worked as it happens, which makes it a *leading* signal. The plan is a simple heat-balance estimate of the energy put into the tires each lap, grounded in rubber's temperature-dependent grip (the Tg physics above), fed into the Kalman filter as a second sensor. **Why this first:** it attacks the biggest measured weakness, it reuses the pipeline already built, and it's the step where chemical engineering adds something a pure data model can't. **Success test:** a wear estimate that converges in fewer laps, with the same honest calibration.
+
+**2. Then: make the pit call risk-aware.** The model currently optimises for a clean race. Melbourne showed that safety cars rewrite strategy: 8 of the top 10 made their first stop under one. Weighting each plan by the historical chance of a safety car would turn "the fastest plan" into "the best plan on average". That's the decision real strategists actually make.
+
 ---
 
 ## What's built
@@ -68,6 +74,7 @@ Choosing a pit lap is the textbook **age-replacement problem** from reliability 
 | **4. Model design** | ✅ Done | Architecture and validation plan: [docs/model_architecture.md](docs/model_architecture.md) |
 | **5. Tire-degradation and pit-window predictor** | ✅ Done | Wear rate per compound from 2026 race data, tested on held-out drivers, plus a race simulator that finds the optimal pit window ([results above](#the-result), [how it works](docs/tire_model_explained.md)) |
 | **6. Live-updating twin** | ✅ Done | A Kalman filter that starts from what other races taught it, learns each tire's wear lap by lap, and updates the pit call as the race unfolds ([results](#the-live-twin-learning-during-the-race)) |
+| **7. Tire-energy sensor for the live twin** | 💡 Next | Telemetry-based heat-balance signal so the twin learns wear in fewer laps ([why](#recommended-next-steps)) |
 
 ## How the tire model works
 
