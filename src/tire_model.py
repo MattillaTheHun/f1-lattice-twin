@@ -51,7 +51,8 @@ RACES = {
 }
 
 # ── Modelling assumptions (stated once, used everywhere) ──────────────────────
-FUEL_EFFECT_S_PER_LAP = 0.06   # lap-time gain per lap from burning fuel (rule of thumb)
+FUEL_EFFECT_S_PER_LAP = 0.06   # rule of thumb; used only if the data can't pin it down
+MAX_TREND_RANGE = 0.04         # ...i.e. if the data's 95% range is wider than this (s/lap)
 OUTLIER_PCT = 1.07             # drop laps slower than 107% of the driver's stint median
 MIN_STINT_LAPS = 6             # need at least this many clean laps to fit a slope
 CLEAN_AIR_GAP_S = 1.5          # drop laps run less than this many seconds behind another car
@@ -278,13 +279,66 @@ def fuel_correct(df: pd.DataFrame, s_per_lap: float = FUEL_EFFECT_S_PER_LAP) -> 
 
 
 # ── 4. Prepare one race end to end ───────────────────────────────────────────
-def prepare_race(session_key: int, s_per_lap: float = FUEL_EFFECT_S_PER_LAP) -> dict:
-    """Load, clean and fuel-correct one race. Keeps the raw laps for pit loss."""
+def _race_trend_fit(clean: pd.DataFrame) -> float:
+    """One regression on raw lap times, with one level per *driver*:
+
+        lap time = driver level + compound offset + wear(compound) × tire age
+                   − trend × race lap number
+
+    Within a stint, tire age and race lap rise together, so they can't be
+    told apart there. A pit stop resets tire age to zero but the race lap
+    count keeps going, so comparing a driver's stints before and after a
+    stop is what separates the two.
+    """
+    X = pd.get_dummies(clean["Driver"], dtype=float)
+    for comp in SLICKS:
+        is_c = (clean["Compound"] == comp).astype(float)
+        if comp != "MEDIUM":
+            X["off_" + comp] = is_c
+        X["age_" + comp] = clean["TyreLife"] * is_c
+    X["lap"] = clean["LapNumber"].astype(float)
+    b, *_ = np.linalg.lstsq(X.to_numpy(), clean["LapTime_s"].to_numpy(), rcond=None)
+    return -float(b[-1])
+
+
+def estimate_race_trend(clean: pd.DataFrame, n_boot: int = 300, seed: int = 0) -> dict:
+    """How much faster laps get per race lap (fuel burn + track rubbering in).
+
+    Both effects hide tire wear inside a stint, so it's their *sum* we need
+    to add back, and the data can estimate that sum (see _race_trend_fit).
+    Range: resample whole drivers 300 times. If the range is too wide
+    (e.g. safety cars broke up the race), fall back to the rule of thumb.
+    """
+    rng = np.random.default_rng(seed)
+    drivers = clean["Driver"].unique()
+    boots = []
+    for _ in range(n_boot):
+        pick = rng.choice(drivers, len(drivers))
+        d = pd.concat([clean[clean["Driver"] == x].assign(Driver=f"{x}_{i}")
+                       for i, x in enumerate(pick)])
+        boots.append(_race_trend_fit(d))
+    est, lo, hi = _race_trend_fit(clean), *np.percentile(boots, [2.5, 97.5])
+    if hi - lo > MAX_TREND_RANGE:
+        return {"Trend": FUEL_EFFECT_S_PER_LAP, "Trend_low": FUEL_EFFECT_S_PER_LAP - 0.03,
+                "Trend_high": FUEL_EFFECT_S_PER_LAP + 0.03, "TrendSource": "rule of thumb",
+                "DataTrend": est, "DataTrend_low": lo, "DataTrend_high": hi}
+    return {"Trend": est, "Trend_low": lo, "Trend_high": hi, "TrendSource": "data",
+            "DataTrend": est, "DataTrend_low": lo, "DataTrend_high": hi}
+
+
+def prepare_race(session_key: int, s_per_lap: float | None = None) -> dict:
+    """Load, clean and fuel-correct one race. Keeps the raw laps for pit loss.
+
+    s_per_lap=None (default) estimates the fuel + track trend from the data.
+    """
     raw = load_race_laps(session_key)
     clean, log = clean_laps(raw)
+    trend = estimate_race_trend(clean) if s_per_lap is None else {
+        "Trend": s_per_lap, "Trend_low": s_per_lap, "Trend_high": s_per_lap,
+        "TrendSource": "fixed"}
     return {"key": session_key, "name": RACES.get(session_key, raw["GrandPrix"].iloc[0]),
-            "raw": raw, "clean": fuel_correct(clean, s_per_lap), "log": log,
-            "total_laps": raw.attrs["total_laps"]}
+            "raw": raw, "clean": fuel_correct(clean, trend["Trend"]), "log": log,
+            "trend": trend, "total_laps": raw.attrs["total_laps"]}
 
 
 # ── 5. Degradation model: wear rate per compound ─────────────────────────────
@@ -497,7 +551,22 @@ def actual_strategies(race: dict, top: int = 10) -> pd.DataFrame:
 
 
 # ── 9. Run everything ────────────────────────────────────────────────────────
-def run_model(races: dict = RACES, s_per_lap: float = FUEL_EFFECT_S_PER_LAP,
+def _window_at(race: dict, k: float, loss: float) -> dict:
+    """Re-run the strategy search with a different fuel + track trend."""
+    c = fuel_correct(race["clean"], k)
+    r = fit_wear_rates(c, n_boot=10)
+    r["FreshOffset"] = r["Compound"].map(fresh_tire_offsets(c, r))
+    r = r.set_index("Compound")
+    return pit_window(search_strategies(race["total_laps"], r["WearRate"],
+                                        r["FreshOffset"], loss, r["MaxAge"]))
+
+
+def _fmt(w: dict) -> str:
+    s = f"{w['BestPlan']} stop1 {w['Window1From']}-{w['Window1To']}"
+    return s + ("" if w["Window2From"] is None else f" stop2 {w['Window2From']}-{w['Window2To']}")
+
+
+def run_model(races: dict = RACES, s_per_lap: float | None = None,
               verbose: bool = True) -> dict:
     rates_all, windows, tests, prepared = [], [], [], []
     for key in races:
@@ -518,7 +587,10 @@ def run_model(races: dict = RACES, s_per_lap: float = FUEL_EFFECT_S_PER_LAP,
         strat = search_strategies(race["total_laps"], r["WearRate"], r["FreshOffset"],
                                   pl["PitLoss"], r["MaxAge"])
         win = pit_window(strat)
-        windows.append({"Race": race["name"], "Laps": race["total_laps"], **pl, **win})
+        tr = race["trend"]
+        sens = {"AtTrendLow": _fmt(_window_at(race, tr["Trend_low"], pl["PitLoss"])),
+                "AtTrendHigh": _fmt(_window_at(race, tr["Trend_high"], pl["PitLoss"]))}
+        windows.append({"Race": race["name"], "Laps": race["total_laps"], **tr, **pl, **win, **sens})
         race.update(rates=rates, strategies=strat, window=win, pit=pl,
                     actual=actual_strategies(race))
         if verbose:
@@ -527,7 +599,8 @@ def run_model(races: dict = RACES, s_per_lap: float = FUEL_EFFECT_S_PER_LAP,
             print(rates.round(3).to_string(index=False))
             print("Held-out MAE (s/lap):", test.round(3).to_dict())
             print("Pit loss:", {k: round(v, 2) if isinstance(v, float) else v for k, v in pl.items()})
-            print("Window:", win)
+            print("Fuel + track trend:", {k: (round(v, 3) if isinstance(v, float) else v) for k, v in tr.items()})
+            print("Window:", _fmt(win), "| at trend low:", sens["AtTrendLow"], "| at trend high:", sens["AtTrendHigh"])
             print(race["actual"].to_string(index=False))
         prepared.append(race)
     return {"rates": pd.concat(rates_all, ignore_index=True),
