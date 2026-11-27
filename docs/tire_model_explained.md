@@ -127,7 +127,7 @@ Wear rate in seconds lost per lap of tire age, with the 95% range. Produced by `
 - **Wear "as driven":** drivers manage their tires, so this measures the wear they chose to accept, not the tire's limit.
 - **Clean-air optimum:** the simulator ignores traffic, undercuts and safety cars. It answers "what's best for the tires", not "what's best for the race result".
 - **Fresh-tire pace is unreliable,** so the compound *order* in a recommended plan is the weakest output.
-- **Next: a live-updating twin.** A Kalman filter that starts from these wear rates and updates them lap by lap during a stint, so the pit window moves as data arrives. That's what makes it a real digital twin rather than an after-the-race analysis.
+- **Live twin (built, section 9):** its wear estimate is still ±0.03 s/lap after 20 laps, because lap times alone are noisy. Tire-temperature data would tighten it.
 - **Later: tire temperature and Tg.** Modeling each compound's working window would need tire temperature data, which the public feeds don't include.
 
 ## 8. Questions an interviewer might ask
@@ -152,3 +152,40 @@ It's the age-replacement problem from predictive maintenance. A part wears at a 
 
 **"You switched data sources mid-project?"**
 F1 put its timing data behind a paid login in October 2026. I moved to OpenF1, a free republisher of the same data, and verified the switch by loading the same race from both sources: tire data matched on all 974 laps.
+
+## 9. The live twin: a Kalman filter (`src/live_twin.py`)
+
+**The question:** during a race, with only the laps run so far, how fast is *this* tire wearing, and when should we pit?
+
+**How it works, in the language of the [Kalman notes](LEARNING_NOTES.md):**
+- **Belief:** for each stint the filter tracks two numbers: the car's pace on a new tire, and the wear rate. Each comes with an uncertainty (a Gaussian).
+- **Prior:** before the stint, the wear belief is the average for that compound across the *other three* races, with an uncertainty equal to how much it varied between tracks (at least ±0.03).
+- **Predict step:** between laps, the wear rate is allowed to drift slightly (±0.003 s/lap per lap), so the filter can follow a tire that starts to go off.
+- **Update step:** each new lap time is fused with the belief by precision-weighting, the same idea as combining two thermometers. Early on, the prior dominates; as laps accumulate, the car's own data takes over.
+- **No peeking:** nothing from the race being replayed is used before it happens. The prior and the lap-time noise come from other races, and fuel uses the 0.06 s/lap rule of thumb rather than the trend fitted to the whole race.
+
+**Results (all 4 races, every stint, `python src/live_twin.py`):**
+
+| Forecast error (mean absolute, s) | Last lap repeats (naive) | No prior (live data only) | Prior only (no learning) | **Kalman (prior + live)** |
+|---|---|---|---|---|
+| Next lap | 0.440 | 0.449 | 0.511 | **0.440** |
+| 5 laps ahead | 0.781 | 0.836 | 0.665 | **0.598** |
+| 10 laps ahead | 1.109 | 1.398 | 0.805 | **0.746** |
+
+- **Next lap:** the filter only ties "last lap repeats", because consecutive laps are very similar. That's the wrong test for strategy.
+- **5–10 laps ahead,** which is what a pit call needs, the filter wins clearly. It is 33% better than the naive forecast and 47% better than learning from scratch.
+- **The prior does most of the work;** live learning adds a further 7–10%. At Barcelona it added nothing (0.927 vs. 0.920 s), so learning doesn't always help.
+- **Calibration:** 94.3% of lap times fell inside the filter's 95% band.
+- **The uncertainty shrinks slowly:** the wear estimate's 95% range is about ±0.07 after 1 lap, ±0.055 after 10 and ±0.033 after 20.
+
+**Live pit call (chart: `notebooks/figures/live_twin.png`):** replaying the Austin winner's (Antonelli) first stint on mediums, then hards to the end, the recommended pit lap moved between 24 and 30 from lap 13 onward. He pitted on lap 24, inside the twin's uncertainty band throughout. The band itself is wide (laps 23–39 at the end), which is the honest message: lap times alone can't pin wear down tightly.
+
+**How this relates to the other "Bayesian" tools:**
+
+| Tool | Same idea | Different job |
+|---|---|---|
+| **Kalman filter** (used here) | Gaussian belief, updated with each new data point | Tracks a few hidden numbers (pace, wear) that evolve over time, one observation at a time |
+| **Gaussian process** | Same Gaussian updating | Learns a whole unknown *curve* (e.g. lap time vs tire age, with no straight-line assumption). A Kalman filter is a special, fast case of a GP for time series. |
+| **Bayesian optimization** | Uses a GP as its belief | Decides *where to try next* to find an optimum with few expensive experiments (like a smarter DOE). Here it could search strategy space, but brute force is cheap, so it isn't needed. |
+
+**Interview line:** "The twin starts with what other races taught it and updates after every lap. Ten laps out it forecasts 33% better than a naive model. And it knows how unsure it is, which is the real value of the Bayesian approach for a strategist."

@@ -37,6 +37,17 @@ Every lap, an F1 team has to answer one costly question: *how fast are the tires
 
 **The biggest lever was a hidden assumption.** Cars get faster as they burn fuel and as the track gains rubber, and that masks tire wear one-for-one. Instead of using a rule of thumb, the model estimates the effect from the race itself: a pit stop resets tire age to zero but not the lap count. For three of the four races, that narrowed the uncertainty at least threefold, to estimates of 0.05–0.07 s/lap (Melbourne had too many safety cars and keeps a rule of thumb).
 
+## The live twin: learning during the race
+
+The model above analyses a race after it's over. A real strategist has to decide *during* the race, with only the laps run so far. So the twin also runs live. It starts each stint with a pre-race belief about the tire's wear, taken from the *other* races, and a Kalman filter updates that belief after every lap, weighting the pre-race belief and the new evidence by how reliable each is.
+
+![Live replay of the Austin winner's first stint](notebooks/figures/live_twin.png)
+
+- **Forecasting 10 laps ahead,** which is what a pit call needs, the live twin is off by **0.75 s** on average. That compares with 1.11 s for "the next lap will be like the last one" and 1.40 s for learning from this car's laps alone with no pre-race belief. **Combining prior knowledge with live data beats either one alone.**
+- **Its uncertainty is honest:** 94% of lap times landed inside its 95% band.
+- **Replaying the Austin winner's first stint:** from lap 13 onward, the live pit call stayed between laps 24 and 30. He pitted on lap 24, inside the twin's uncertainty band the whole way.
+- **The limit:** even after 20 clean laps, the wear estimate is only known to ±0.03 s/lap, because lap times are noisy. That's the case for fusing more sensors, such as tire temperatures, which teams have and public data doesn't.
+
 ## Why tires wear: the chemical engineering view
 
 A racing tire grips mostly through *hysteresis*. The tread rubber deforms over tiny bumps in the asphalt and turns that energy into heat, and this effect is strongest in a temperature band set by the rubber's **glass transition temperature (Tg)**. Softer compounds are blended to work in a lower temperature window, so they grip harder but wear faster. Harder compounds need more heat to work but last longer. Track temperature moves each tire around its working window. In this data, the two hot races (about 50 °C track) averaged 0.10 s/lap of wear vs. 0.07 for the two cooler ones (about 36 °C). With only 4 tracks, and Barcelona's abrasive surface driving most of the gap, that's a hint, not a finding. This paragraph is the physical explanation; the model doesn't measure Tg (the public data has no tire temperatures).
@@ -56,7 +67,7 @@ Choosing a pit lap is the textbook **age-replacement problem** from reliability 
 | **3. Exploratory analysis** | ✅ Done | Track maps and channel-by-channel lap traces (below) |
 | **4. Model design** | ✅ Done | Architecture and validation plan: [docs/model_architecture.md](docs/model_architecture.md) |
 | **5. Tire-degradation and pit-window predictor** | ✅ Done | Wear rate per compound from 2026 race data, tested on held-out drivers, plus a race simulator that finds the optimal pit window ([results above](#the-result), [how it works](docs/tire_model_explained.md)) |
-| **6. Live-updating twin** | 💡 Next | A Kalman filter that updates the wear estimate lap by lap during a stint, so the pit window moves as new data arrives |
+| **6. Live-updating twin** | ✅ Done | A Kalman filter that starts from what other races taught it, learns each tire's wear lap by lap, and updates the pit call as the race unfolds ([results](#the-live-twin-learning-during-the-race)) |
 
 ## How the tire model works
 
@@ -84,7 +95,7 @@ Each corner shows up as the same signature: throttle drops to zero, the brake go
 ## Project structure
 
 ```
-src/         Telemetry pipeline, tire model (tire_model.py) and results chart (plot_results.py)
+src/         Telemetry pipeline, tire model (tire_model.py), live Kalman twin (live_twin.py) and charts
 notebooks/   Exploratory analysis, tire-model walkthrough and figures
 docs/        Model architecture, tire-model explainer and learning notes
 data/        Generated locally (not committed)
@@ -98,6 +109,7 @@ source venv/bin/activate
 pip install -r requirements.txt
 python src/tire_model.py model   # downloads 4 races from OpenF1 (free, no login) and fits the model
 python src/plot_results.py       # redraws the results chart
+python src/live_twin.py          # replays every stint live with the Kalman filter
 ```
 
 The telemetry pipeline (`src/build_dataset.py`) uses FastF1, which has required an [F1TV Access subscription](https://docs.fastf1.dev/) since October 2026. The tire model uses OpenF1 so that anyone can reproduce it for free.
