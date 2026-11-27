@@ -38,6 +38,17 @@ API = "https://api.openf1.org/v1"
 YEAR = 2026
 SLICKS = ["SOFT", "MEDIUM", "HARD"]
 
+# Races used for the model, picked from `scan` output (data/season_scan_2026.csv).
+# Rule: dry, all three slick compounds raced in several stints, few safety-car
+# laps, and a spread of track temperatures. Full reasoning and the rejected
+# races: docs/tire_model_explained.md, "Which races and why".
+RACES = {
+    11342: "Budapest",    # headline race: fewest SC/VSC laps, 18/19/28 S/M/H stints, 50 °C
+    11307: "Barcelona",   # high-wear track, 9/18/35 stints, 50 °C
+    11396: "Austin",      # most soft stints (23), cooler track, 36 °C
+    11234: "Melbourne",   # season opener, 8/18/21 stints, 36 °C
+}
+
 # ── Modelling assumptions (stated once, used everywhere) ──────────────────────
 FUEL_EFFECT_S_PER_LAP = 0.06   # lap-time gain per lap from burning fuel (rule of thumb)
 OUTLIER_PCT = 1.07             # drop laps slower than 107% of the driver's stint median
