@@ -1,18 +1,53 @@
 # 🏎️ F1 Lattice Twin
 
-**A data-driven digital twin of a Formula 1 car that predicts tire degradation and the optimal pit window from real race telemetry.**
+**A data-driven digital twin of a Formula 1 car that measures tire degradation and predicts the optimal pit window from real race data.**
 
-Every lap, an F1 team has to answer one costly question: *how fast are the tires wearing out, and when should we pit?* Pit too early and you waste track position; pit too late and lap times fall off a cliff. This project rebuilds that decision from the raw data: it fuses each car's sensor streams into a single picture of the car and track, then uses it to model how performance degrades lap by lap.
-
-<p align="center">
-  <img src="notebooks/figures/track_map_speed.png" alt="Lando Norris's fastest lap at Monza, colored by speed" width="340">
-</p>
-
-<p align="center"><em>Lando Norris's fastest lap of the 2025 Italian Grand Prix (1:20.901), rebuilt from raw position and speed telemetry.<br>Yellow is above 300 km/h; purple marks the heavy braking zones into the chicanes.</em></p>
+Every lap, an F1 team has to answer one costly question: *how fast are the tires wearing out, and when should we pit?* Pit too early and you waste time on a tire that still had life; pit too late and you lose more and more time every lap. This project rebuilds that decision from the raw data. It measures how much pace each tire loses per lap from official timing, then uses that to find the pit lap that loses the least total race time.
 
 ---
 
-## What's built so far
+## The result
+
+![Tire wear per compound and the optimal pit window, 2026 United States GP](notebooks/figures/tire_degradation_pit_window.png)
+
+- **Tires lose 0.04–0.18 seconds per lap of age**, depending on the track and compound (12 compound-track combinations across 4 races of the 2026 season). At Austin, every compound cost 0.06–0.08 s/lap.
+- **Modeling that wear predicts lap times 27–42% more accurately** than assuming tires don't wear, tested on drivers the model never saw.
+- **At Austin, the model's pit window was laps 24–31. The race winner and three other top-10 cars that stopped once pitted on laps 24–25.** It also showed the call was close: the best two-stop plan was only 3.5 s slower over 56 laps, and the real top 10 split 7 one-stop vs. 3 two-stop.
+- **At Budapest, the model favored two stops** across its whole range of uncertainty, and 9 of the top 10 stopped two or more times.
+
+## Results across all four races
+
+| Race (2026) | Wear, s per lap of tire age (soft / medium / hard) | Model's best plan | What the top 10 actually did |
+|---|---|---|---|
+| **Austin** | 0.065 / 0.082* / 0.067 | 1 stop, laps 24–31 | 7 one-stopped; 4 of them (incl. the winner) pitted on laps 24–25 ✅ |
+| **Budapest** | 0.055 / 0.056 / 0.089 | 2 stops, laps 20–29 and 41–50 | 9 of 10 stopped two or more times ✅ |
+| **Barcelona** | 0.076* / 0.181 / 0.132 | 2 stops, laps 22–29 and 48–53 | All stopped two or more times ✅, but made their first stop earlier (laps 11–22) ❌ |
+| **Melbourne** | 0.095* / 0.040* / 0.069 | 2 stops | 7 one-stopped; 8 of 10 made their first stop under a safety car or VSC, which is cheaper and can't be predicted ❌ |
+
+<sub>*Fewer than 10 stints, so the uncertainty range is wide (see [the full table](docs/tire_model_explained.md)). Every number here is produced by `src/tire_model.py`.</sub>
+
+**What held up:**
+- Pit-stop cost measured from lap times (17–24 s) matched the separately timed pit-lane durations to within about 3 s.
+- A curved "tire cliff" model was no better than a straight line, so the simpler model stayed.
+
+**What didn't:**
+- Soft vs. hard tires didn't separate cleanly at most tracks. Drivers *manage* their tires, so the data measures wear as raced, not the tire's limit.
+- Fresh-tire pace was the least reliable number. The model trusts *when* to pit more than *which compound* to start on.
+- Undercuts (pitting early to jump a rival) are a strategy choice about track position, not tire wear, and are out of scope.
+
+**The biggest lever was a hidden assumption.** Cars get faster as they burn fuel and as the track gains rubber, and that masks tire wear one-for-one. Instead of using a rule of thumb, the model estimates the effect from the race itself: a pit stop resets tire age to zero but not the lap count. For three of the four races, that narrowed the uncertainty at least threefold, to estimates of 0.05–0.07 s/lap (Melbourne had too many safety cars and keeps a rule of thumb).
+
+## Why tires wear: the chemical engineering view
+
+A racing tire grips mostly through *hysteresis*. The tread rubber deforms over tiny bumps in the asphalt and turns that energy into heat, and this effect is strongest in a temperature band set by the rubber's **glass transition temperature (Tg)**. Softer compounds are blended to work in a lower temperature window, so they grip harder but wear faster. Harder compounds need more heat to work but last longer. Track temperature moves each tire around its working window. In this data, the two hot races (about 50 °C track) averaged 0.10 s/lap of wear vs. 0.07 for the two cooler ones (about 36 °C). With only 4 tracks, and Barcelona's abrasive surface driving most of the gap, that's a hint, not a finding. This paragraph is the physical explanation; the model doesn't measure Tg (the public data has no tire temperatures).
+
+## Beyond F1: the same math as predictive maintenance
+
+Choosing a pit lap is the textbook **age-replacement problem** from reliability engineering. A part wears at a measurable rate, replacing it costs fixed downtime, and running it longer costs more every cycle. The best replacement point balances the two. Swap "tire" for a drill bit, a pump seal or a filter, "lap time" for throughput or energy use, and "pit loss" for maintenance downtime, and the model carries over. So does the lesson from this project: find the assumption that drives the decision, and replace it with data.
+
+---
+
+## What's built
 
 | Stage | Status | What it does |
 |---|---|---|
@@ -20,29 +55,38 @@ Every lap, an F1 team has to answer one costly question: *how fast are the tires
 | **2. Multi-race dataset** | ✅ Done | 2,500+ fused telemetry points across 3 very different 2025 circuits: Monza (high speed), Monaco (slow, technical) and Spa (mixed), plus a Norris vs. Piastri teammate comparison in the same car |
 | **3. Exploratory analysis** | ✅ Done | Track maps and channel-by-channel lap traces (below) |
 | **4. Model design** | ✅ Done | Architecture and validation plan: [docs/model_architecture.md](docs/model_architecture.md) |
-| **5. Tire-degradation and pit-window predictor** | 🔧 In progress | Baseline first (Kalman filter, then gradient boosting), then a small GRU only if it clearly beats the baseline |
+| **5. Tire-degradation and pit-window predictor** | ✅ Done | Wear rate per compound from 2026 race data, tested on held-out drivers, plus a race simulator that finds the optimal pit window ([results above](#the-result), [how it works](docs/tire_model_explained.md)) |
+| **6. Live-updating twin** | 💡 Next | A Kalman filter that updates the wear estimate lap by lap during a stint, so the pit window moves as new data arrives |
+
+## How the tire model works
+
+1. **Data:** lap-by-lap timing for every car in four 2026 races from [OpenF1](https://openf1.org), a free, open source of official F1 timing data. Each lap includes lap time, tire compound and age, safety-car messages, the gap to the car ahead and track temperature.
+2. **Clean:** keep only normal racing laps. Pit laps, safety-car laps, deleted laps and laps run in another car's dirty air are dropped, and every rule logs how many laps it removed.
+3. **Correct:** add back the time cars gain as fuel burns and the track rubbers in, estimated from each race.
+4. **Measure wear:** for each compound, fit how lap time rises with tire age *within* each stint, so a fast car is never compared with a slow one. Uncertainty ranges come from resampling whole stints 1,000 times.
+5. **Validate:** predict the lap times of each driver using only the other drivers' data, and check that this beats a "tires don't wear" baseline.
+6. **Optimize:** simulate every legal one- and two-stop plan, add the measured pit-stop cost, and report the pit laps that finish within 1 second of the best.
+
+Design choices are deliberately simple-first: a model only earns its place by beating a simpler baseline. A full walkthrough, including every stress test and why each of the four races was chosen, is in [docs/tire_model_explained.md](docs/tire_model_explained.md).
 
 ## Reading a lap like an engineer
 
+<p align="center">
+  <img src="notebooks/figures/track_map_speed.png" alt="Lando Norris's fastest lap at Monza, colored by speed" width="340">
+</p>
+
+<p align="center"><em>Lando Norris's fastest lap of the 2025 Italian Grand Prix (1:20.901), rebuilt from raw position and speed telemetry.<br>Yellow is above 300 km/h; purple marks the heavy braking zones into the chicanes.</em></p>
+
 ![Speed, throttle, brake and RPM traces for one Monza lap](notebooks/figures/telemetry_channels.png)
 
-Each corner shows up as the same signature: throttle drops to zero, the brake goes on, speed falls (by more than 250 km/h into Monza's first chicane), and then the driver gets back to full throttle as fast as the tires allow. As the tires wear, these braking and traction phases stretch out. That lap-over-lap drift is the signal the degradation model learns from.
-
-## How the model will work
-
-1. **Fuse:** align every sensor and weather reading onto one timeline per lap
-2. **Engineer features:** braking intensity, cornering load (lateral G estimated from the racing line) and lap-time drift against tire age
-3. **Predict:** lap-time loss from tire wear, and the probability the car should pit in the next 1–3 laps
-4. **Validate honestly:** train on earlier races and test on races the model has never seen, always in time order so future laps can't leak into training
-
-Design choices are deliberately simple-first: a model only earns its place by beating a simpler baseline on races it has not seen.
+Each corner shows up as the same signature: throttle drops to zero, the brake goes on, speed falls (by more than 250 km/h into Monza's first chicane), and then the driver gets back to full throttle as fast as the tires allow. As the tires wear, these braking and traction phases stretch out, and that's what shows up as lap-time loss in the model above.
 
 ## Project structure
 
 ```
-src/         Data pipeline (fetch + fuse) and dataset builder
-notebooks/   Exploratory analysis and figures
-docs/        Model architecture and learning notes
+src/         Telemetry pipeline, tire model (tire_model.py) and results chart (plot_results.py)
+notebooks/   Exploratory analysis, tire-model walkthrough and figures
+docs/        Model architecture, tire-model explainer and learning notes
 data/        Generated locally (not committed)
 ```
 
@@ -52,8 +96,11 @@ data/        Generated locally (not committed)
 python -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
-python src/build_dataset.py   # downloads race data and builds data/telemetry_dataset.csv
+python src/tire_model.py model   # downloads 4 races from OpenF1 (free, no login) and fits the model
+python src/plot_results.py       # redraws the results chart
 ```
+
+The telemetry pipeline (`src/build_dataset.py`) uses FastF1, which has required an [F1TV Access subscription](https://docs.fastf1.dev/) since October 2026. The tire model uses OpenF1 so that anyone can reproduce it for free.
 
 ---
 
