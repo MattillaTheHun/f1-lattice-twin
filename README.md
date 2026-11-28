@@ -124,3 +124,5 @@ The telemetry pipeline (`src/build_dataset.py`) uses FastF1, which has required 
 ---
 
 *Built for fun by [Matt Janas](https://www.linkedin.com/in/mattjanas), a chemical engineer and Michigan Ross MBA candidate, applying the same data-driven modeling I've used to find and fix bottlenecks in manufacturing to my favorite sport.*
+
+**More projects:** [github.com/MattillaTheHun](https://github.com/MattillaTheHun), including [swarm-mining-twin](https://github.com/MattillaTheHun/swarm-mining-twin), a robot swarm that maps and mines a hidden rare-earth vein.
